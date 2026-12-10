@@ -13,32 +13,7 @@ env:
   OSXCROSS_REF: e6ab3fa7423f9235ce9ed6381d6d3af191b46b59
 
 jobs:
-  validate-credentials:
-    name: Validate Release Credentials
-    runs-on: ubuntu-latest
-    steps:
-      - name: Verify Homebrew tap token
-        env:
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-        run: |
-          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
-            echo "::error::HOMEBREW_TAP_TOKEN is not set. Aborting release before any channel is published."
-            exit 1
-          fi
-          # homebrew-tap is a public repo, so `git ls-remote` with bad creds still
-          # succeeds via anonymous read fallback — it can't detect an expired token.
-          # The REST API enforces whatever Authorization header is sent, even for
-          # public resources, so it correctly 401s on invalid/expired credentials.
-          status=$(curl -s -o /dev/null -w '%{http_code}' \
-            -H "Authorization: token ${HOMEBREW_TAP_TOKEN}" \
-            https://api.github.com/repos/LegacyCodeHQ/homebrew-tap)
-          if [ "$status" != "200" ]; then
-            echo "::error::HOMEBREW_TAP_TOKEN failed to authenticate against homebrew-tap (HTTP $status — it may be expired). Aborting release before any channel is published."
-            exit 1
-          fi
-
   goreleaser:
-    needs: validate-credentials
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -65,13 +40,16 @@ jobs:
           npm ci
           npm run build
 
-      # Cache the apt packages so they restore instead of re-downloading each run.
       # Cross-compilers for the Windows and Linux-arm64 targets.
+      # apt directly, not cache-apt-pkgs-action: restoring its cache skips the package
+      # install scripts, so update-alternatives never links the unversioned
+      # x86_64-w64-mingw32-gcc that cgo looks for, and the windows build fails.
       - name: Install cross-compilation toolchains
-        uses: awalsh128/cache-apt-pkgs-action@2c09a5e66da6c8016428a2172bd76e5e4f14bb17 # v1
-        with:
-          packages: gcc-mingw-w64-x86-64 gcc-aarch64-linux-gnu
-          version: 1.0
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 gcc-aarch64-linux-gnu
+          x86_64-w64-mingw32-gcc --version | head -1
+          aarch64-linux-gnu-gcc --version | head -1
 
       # Build tools + the runtime libs the OSXCross clang links against. Installed
       # unconditionally (restored from cache) since they are needed on a cache hit
@@ -113,118 +91,3 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  publish-npm:
-    name: Publish npm Package
-    needs: goreleaser
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: '24'
-          registry-url: 'https://registry.npmjs.org'
-
-      - name: Verify Node and npm versions
-        run: |
-          node --version
-          npm --version
-
-      - name: Set package version from tag
-        run: |
-          VERSION=${GITHUB_REF#refs/tags/v}
-          npm version "$VERSION" --no-git-tag-version
-
-      - name: Publish to npm
-        run: npm publish --access public --provenance
-
-  update-homebrew:
-    name: Update Homebrew Tap
-    needs: goreleaser
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - name: Extract version
-        id: version
-        run: echo "version=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
-
-      - name: Download checksums
-        run: |
-          VERSION=${{ steps.version.outputs.version }}
-          curl -sL "https://github.com/LegacyCodeHQ/clarity-cli/releases/download/v${VERSION}/clarity_${VERSION}_checksums.txt" -o checksums.txt
-
-      - name: Parse checksums
-        id: checksums
-        run: |
-          VERSION=${{ steps.version.outputs.version }}
-          echo "darwin_amd64=$(grep "clarity_${VERSION}_darwin_amd64.tar.gz" checksums.txt | awk '{print $1}')" >> $GITHUB_OUTPUT
-          echo "darwin_arm64=$(grep "clarity_${VERSION}_darwin_arm64.tar.gz" checksums.txt | awk '{print $1}')" >> $GITHUB_OUTPUT
-          echo "linux_amd64=$(grep "clarity_${VERSION}_linux_amd64.tar.gz" checksums.txt | awk '{print $1}')" >> $GITHUB_OUTPUT
-          echo "linux_arm64=$(grep "clarity_${VERSION}_linux_arm64.tar.gz" checksums.txt | awk '{print $1}')" >> $GITHUB_OUTPUT
-
-      - name: Update Homebrew formula
-        env:
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-        run: |
-          VERSION=${{ steps.version.outputs.version }}
-
-          # Clone homebrew tap
-          git clone https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/LegacyCodeHQ/homebrew-tap.git
-          cd homebrew-tap
-
-          # Create Formula directory if it doesn't exist
-          mkdir -p Formula
-
-          # Generate formula
-          cat > Formula/clarity.rb <<EOF
-          class Clarity < Formula
-            desc "CLI tool for analyzing and visualizing dependency graphs"
-            homepage "https://github.com/LegacyCodeHQ/clarity-cli"
-            version "${VERSION}"
-            license "Apache-2.0"
-
-            on_macos do
-              if Hardware::CPU.arm?
-                url "https://github.com/LegacyCodeHQ/clarity-cli/releases/download/v${VERSION}/clarity_${VERSION}_darwin_arm64.tar.gz"
-                sha256 "${{ steps.checksums.outputs.darwin_arm64 }}"
-              else
-                url "https://github.com/LegacyCodeHQ/clarity-cli/releases/download/v${VERSION}/clarity_${VERSION}_darwin_amd64.tar.gz"
-                sha256 "${{ steps.checksums.outputs.darwin_amd64 }}"
-              end
-            end
-
-            on_linux do
-              if Hardware::CPU.arm?
-                url "https://github.com/LegacyCodeHQ/clarity-cli/releases/download/v${VERSION}/clarity_${VERSION}_linux_arm64.tar.gz"
-                sha256 "${{ steps.checksums.outputs.linux_arm64 }}"
-              else
-                url "https://github.com/LegacyCodeHQ/clarity-cli/releases/download/v${VERSION}/clarity_${VERSION}_linux_amd64.tar.gz"
-                sha256 "${{ steps.checksums.outputs.linux_amd64 }}"
-              end
-            end
-
-            def install
-              bin.install "clarity"
-            end
-
-            test do
-              system "#{bin}/clarity", "--version"
-            end
-          end
-          EOF
-
-          # Commit and push
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add Formula/clarity.rb
-          git commit -m "Update clarity to v${VERSION}"
-          git push origin trunk

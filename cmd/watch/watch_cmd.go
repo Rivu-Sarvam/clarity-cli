@@ -156,7 +156,7 @@ func runWatch(cmd *cobra.Command, opts *watchOptions) error {
 		}
 	}()
 
-	watchURL := fmt.Sprintf("http://localhost:%d", actualPort)
+	watchURL := fmt.Sprintf("http://127.0.0.1:%d", actualPort)
 
 	fmt.Fprintf(cmd.OutOrStdout(), "Watching %s\n", worktreePath)
 	if actualPort != opts.port {
@@ -178,7 +178,7 @@ func runWatch(cmd *cobra.Command, opts *watchOptions) error {
 
 func listenWithPortFallback(preferredPort int) (net.Listener, int, error) {
 	if preferredPort == 0 {
-		ln, err := net.Listen("tcp", ":0")
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			return nil, 0, fmt.Errorf("failed to listen on random port: %w", err)
 		}
@@ -192,7 +192,7 @@ func listenWithPortFallback(preferredPort int) (net.Listener, int, error) {
 	var lastErr error
 	for attempt := 0; attempt < maxPortBindAttempts; attempt++ {
 		port := preferredPort + attempt
-		ln, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 		if err == nil {
 			return ln, port, nil
 		}
@@ -212,7 +212,7 @@ func listenWithPortFallback(preferredPort int) (net.Listener, int, error) {
 // its port, not an error.
 func printAlreadyRunning(w io.Writer, existing *lockInfo) {
 	if existing != nil && existing.Port != 0 {
-		fmt.Fprintf(w, "clarity watch is already running for this repo at http://localhost:%d\n", existing.Port)
+		fmt.Fprintf(w, "clarity watch is already running for this repo at http://127.0.0.1:%d\n", existing.Port)
 		return
 	}
 	fmt.Fprintln(w, "clarity watch is already running for this repo (starting up — try again in a moment)")

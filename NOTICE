@@ -12,3 +12,20 @@ This product bundles third-party software:
 
 The full license texts for bundled dependencies are retained with their
 respective source distributions.
+
+--------------------------------------------------------------------------------
+
+Modifications by Sarvam AI
+--------------------------
+This is a modified build of clarity, maintained for the Indus desktop app.
+
+Changed from upstream v0.34.0:
+  - cmd/watch/watch_cmd.go, cmd/watch/server.go: `clarity watch` binds 127.0.0.1
+    instead of the wildcard address, and reports its URL as 127.0.0.1. Upstream
+    binds every interface, which makes the watch server reachable from the local
+    network and raises a host firewall prompt on first run.
+  - .github/workflows/release.yml: npm and Homebrew publishing removed.
+  - .goreleaser.yml: releases are published to this fork, not upstream. Together
+    these mean a tag here publishes only its own GitHub release artifacts.
+
+No other behaviour is changed. Upstream: https://github.com/LegacyCodeHQ/clarity-cli

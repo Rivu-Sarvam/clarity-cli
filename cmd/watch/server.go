@@ -599,7 +599,7 @@ func newServer(b *broker, port int, worktreePath string) *http.Server {
 	mux.HandleFunc(protocol.RouteGetSession, handleGetSession(b))
 
 	return &http.Server{
-		Addr:    fmt.Sprintf(":%d", port),
+		Addr:    fmt.Sprintf("127.0.0.1:%d", port),
 		Handler: mux,
 	}
 }
